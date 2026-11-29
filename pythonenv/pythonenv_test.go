@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
 )
 
 // writeStubPython 在 root 下创建一个可执行的 python 占位文件。

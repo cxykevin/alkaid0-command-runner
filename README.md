@@ -1,6 +1,6 @@
 # alkaid0-command-runner
 
-从 [alkaid0](https://github.com/cxykevin/alkaid0) 抽出的命令执行核心：伪终端、终端缓冲/颜色解析、跨平台沙盒策略与隔离、Python 虚拟环境管理。
+从 [alkaid0](https://github.com/cxykevin/alkaid0) 抽出的命令执行核心：统一 API、虚拟桌面、跨平台沙盒、伪终端与终端缓冲。
 
 代码来源于 alkaid0 的 `terminal/*` 与 `internal/shellutil`，对宿主配置、日志、技能目录的依赖已改为可注入钩子，因此可以独立成库，被 alkaid0 或其他宿主复用。
 
@@ -8,19 +8,15 @@
 
 | 包 | 说明 |
 |---|---|
-| `sandbox` | 命令执行沙盒：全局只读 + 定向放开的访问策略、Linux 挂载 / Windows DACL 隔离、运行用户切换、挂载表 |
+| `runner`（仓库根） | 执行入口：`Command` / `CommandContext` 与 `Cmd`，命令是一条 shell 字符串 |
+| `desktop` | 虚拟桌面：工作目录、工作区、环境变量、shell；按需创建沙盒 |
+| `sandbox` | 沙盒：全局只读 + 定向放开的访问策略、Linux 挂载 / Windows DACL 隔离、运行用户切换、挂载表 |
 | `pty` | 伪终端封装（Linux / macOS / Windows 分别实现） |
 | `buffer` | 终端输出缓冲与 ANSI 序列解析（颜色、光标、截断） |
 | `pythonenv` | 全局 IPython 虚拟环境的创建、校验与依赖升级 |
+| `logging` | 最小日志门面，可由宿主接管 |
 | `internal/shellutil` | 按平台返回默认 shell |
 | `internal/configutil` | 配置路径展开（`~`、环境变量） |
-| `internal/logging` | 最小日志门面，可由宿主接管 |
-
-## 安装
-
-```bash
-go get github.com/cxykevin/alkaid0-command-runner
-```
 
 ## 快速开始
 
@@ -28,36 +24,73 @@ go get github.com/cxykevin/alkaid0-command-runner
 package main
 
 import (
-	"os"
+	"fmt"
 	"time"
 
-	"github.com/cxykevin/alkaid0-command-runner/sandbox"
+	runner "github.com/cxykevin/alkaid0-command-runner"
+	"github.com/cxykevin/alkaid0-command-runner/desktop"
 )
 
 func main() {
-	sb, err := sandbox.New(sandbox.Config{
-		WorkDir:       "/path/to/project",
-		Workspace:     "/path/to/project",
-		IsolationMode: sandbox.IsolationOS,
-		Timeout:       30 * time.Second,
-	})
+	// 先实例化虚拟桌面，再交给 Command
+	d, err := desktop.New(desktop.Options{WorkDir: "/path/to/project"})
 	if err != nil {
 		panic(err)
 	}
+	defer d.Close()
 
-	cmd, err := sb.Execute("bash", "-lc", "ls -la")
+	// 一条完整的 shell 字符串，不做参数拆分
+	out, err := runner.Command(d, "ls -la | wc -l").Output()
 	if err != nil {
 		panic(err)
 	}
-	cmd.SetStdout(os.Stdout)
-	cmd.SetStderr(os.Stderr)
-	if err := cmd.Run(); err != nil {
+	fmt.Printf("%s", out)
+
+	// 需要隔离时传入沙盒参数（不传 = IsolationNone，传了 = IsolationOS）
+	err = runner.Command(d, "make test").
+		WithSandbox(desktop.SandboxOptions{WritableDirs: []string{"/tmp/cache"}}).
+		Timeout(5 * time.Minute).
+		Run()
+	if err != nil {
 		panic(err)
 	}
 }
 ```
 
-沙盒的访问策略为「全盘只读 + 命中规则的目录才放开」：工作目录、临时目录、显式白名单、工作区 `.alkaid0/temp`、已挂载目标可写；`.alkaid0` 本身只能列出条目，`skills`/`images` 只读，配置目录与日志目录整体不可读写（venv 除外）。
+## 设计
+
+桌面参数与沙盒参数分开：
+
+| 归属 | 参数 | 生命周期 |
+|---|---|---|
+| `desktop.Options` | WorkDir / Workspace / TmpDir / Env / Shell / ShellArgs | 桌面对象存活期间 |
+| `runner.Cmd` 字段 | Dir / Env / Stdin / Stdout / Stderr | 单条命令 |
+| `desktop.SandboxOptions` | WritableDirs / TmpDir / RunAs / UserGroup | 单条命令，即用即走 |
+
+- **沙盒不预创建**：`Cmd.Start` 时按本次 `RunSpec` 调用 `Desktop.NewSandbox` 新建，`Wait` 结束后直接丢弃；桌面本身不持有沙盒实例，可并发使用。
+- **只有一套沙盒实现**：不传 `WithSandbox` 时用 `sandbox.IsolationNone`（直接运行），传了用 `sandbox.IsolationOS`（文件系统访问策略生效）。
+- **超时属于命令**：`Cmd.Timeout(d)` / `CommandContext` 控制，不属于沙盒参数。
+- **虚拟桌面可替换**：`desktop.Desktop` 是接口；以后远程 / 容器桌面实现同一接口，`runner.Command` 调用方式不变。
+
+## API
+
+```go
+func Command(d desktop.Desktop, line string) *Cmd
+func CommandContext(ctx context.Context, d desktop.Desktop, line string) *Cmd
+
+func (c *Cmd) WithSandbox(opts desktop.SandboxOptions) *Cmd
+func (c *Cmd) Timeout(d time.Duration) *Cmd
+func (c *Cmd) Run() error
+func (c *Cmd) Start() error
+func (c *Cmd) Wait() error
+func (c *Cmd) Output() ([]byte, error)         // 非零退出返回 *ExitError，带 stderr
+func (c *Cmd) CombinedOutput() ([]byte, error)
+func (c *Cmd) Kill() error
+func (c *Cmd) PID() int
+func (c *Cmd) String() string
+```
+
+非零退出返回 `*runner.ExitError`（`Code`、`Stderr`），超时/取消失败返回 `context.DeadlineExceeded` / `context.Canceled`，均可用 `errors.Is` / `errors.As` 判断。
 
 ## 宿主接管点
 
@@ -79,7 +112,7 @@ logging.SetSink(func(level logging.Level, module, message string) { /* ... */ })
 
 ## 平台
 
-- Linux：挂载命名空间隔离（需要 `unshare` 与相应权限），运行用户切换参考 `sandbox.Config.User` / `UserGroup`
+- Linux：挂载命名空间隔离（需要 `unshare` 与相应权限）
 - macOS：`sandbox-exec` 策略
 - Windows：受限令牌 + DACL，内置 `sandbox/scripts/windows` 辅助实现
 
