@@ -234,8 +234,7 @@ func TestSandboxEnablesIsolation(t *testing.T) {
 	err := command(d, "echo x > "+target).
 		WithSandbox(desktop.SandboxOptions{}).
 		Run()
-	var exitErr *runner.ExitError
-	if !errors.As(err, &exitErr) {
+	if _, ok := errors.AsType[*runner.ExitError](err); !ok {
 		t.Fatalf("期望沙盒拒绝写入（非零退出），got %v", err)
 	}
 	if _, statErr := os.Stat(target); statErr == nil {
