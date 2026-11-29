@@ -29,6 +29,7 @@ jobs:
           check-latest: true
 
       - name: 格式检查
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           unformatted=$(gofmt -l .)
