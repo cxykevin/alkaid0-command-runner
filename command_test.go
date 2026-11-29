@@ -1,9 +1,11 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -197,9 +199,15 @@ func TestStartWaitKill(t *testing.T) {
 	}
 }
 
-func TestMissingDesktop(t *testing.T) {
-	if err := runner.Command("true").Run(); err == nil {
-		t.Fatal("未指定桌面时应报错")
+func TestDefaultDesktop(t *testing.T) {
+	requireUnix(t)
+
+	out, err := runner.Command("printf default").Output()
+	if err != nil {
+		t.Fatalf("未指定桌面时应使用默认桌面: %v", err)
+	}
+	if string(out) != "default" {
+		t.Fatalf("Output = %q, want default", out)
 	}
 }
 
@@ -233,5 +241,31 @@ func TestSandboxEnablesIsolation(t *testing.T) {
 	if _, statErr := os.Stat(target); statErr == nil {
 		_ = os.Remove(target)
 		t.Fatal("沙盒外路径不应被写入")
+	}
+}
+
+// TestOutputReturnsWhenDescendantHoldsPipe 回归（迁移自 alkaid0 tools/tools/run）：
+// 命令主进程已退出、后代进程仍持有输出管道时，Output 必须在上限内返回，
+// 而不是永远等不到 EOF。
+func TestOutputReturnsWhenDescendantHoldsPipe(t *testing.T) {
+	requireUnix(t)
+	const linger = "31415"
+	t.Cleanup(func() { _ = exec.Command("pkill", "-f", "sleep "+linger).Run() })
+
+	d := newDesktop(t)
+	cmd := command(d, "sleep "+linger+" &")
+	cmd.Stdout = &bytes.Buffer{}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run() }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		_ = cmd.Kill()
+		t.Fatal("命令已退出但后代仍持有输出管道时未返回")
 	}
 }

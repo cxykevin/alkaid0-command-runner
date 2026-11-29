@@ -1,8 +1,9 @@
 // Package runner 在虚拟桌面上执行 shell 命令。
 //
 // 用法与 os/exec 一致：Command 先用一条完整的 shell 字符串构造命令，
-// 再通过 WithDesktop 指定虚拟桌面。命令由桌面的 shell
-// （Unix 默认 sh -c，Windows 默认 cmd /C）解释，不做参数拆分。
+// 桌面不是必须的——不调用 WithDesktop 时使用进程级默认本地桌面。
+// 命令由桌面的 shell（Unix 默认 sh -c，Windows 默认 cmd /C）解释，
+// 不做参数拆分。
 //
 // 每条命令在启动时按需创建沙盒，命令结束后即丢弃：
 // 不传 WithSandbox 走 sandbox.IsolationNone，传了走 sandbox.IsolationOS。
@@ -53,9 +54,19 @@ type Cmd struct {
 	finished bool
 }
 
+// defaultDesktop 返回进程级默认桌面（未调用 WithDesktop 时使用）。
+// 默认桌面与进程同生命周期，不会被命令关闭。
+var defaultDesktop = sync.OnceValue(func() *desktop.Local {
+	d, err := desktop.New(desktop.Options{})
+	if err != nil {
+		return nil
+	}
+	return d
+})
+
 // Command 创建一条待执行命令。
 //
-// 执行前必须通过 WithDesktop 指定虚拟桌面。
+// 未调用 WithDesktop 时使用默认本地桌面。
 func Command(line string) *Cmd {
 	return &Cmd{line: line, ctx: context.Background()}
 }
@@ -68,7 +79,7 @@ func CommandContext(ctx context.Context, line string) *Cmd {
 	return &Cmd{line: line, ctx: ctx}
 }
 
-// WithDesktop 指定命令运行的虚拟桌面。
+// WithDesktop 指定命令运行的虚拟桌面；不指定时使用默认本地桌面。
 func (c *Cmd) WithDesktop(d desktop.Desktop) *Cmd {
 	c.desk = d
 	return c
@@ -97,9 +108,6 @@ func (c *Cmd) Start() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.desk == nil {
-		return errors.New("runner: 未指定虚拟桌面")
-	}
 	if c.started {
 		return errors.New("runner: 命令已经启动")
 	}
@@ -107,11 +115,19 @@ func (c *Cmd) Start() error {
 		return errors.New("runner: 命令已经结束")
 	}
 
+	desk := c.desk
+	if desk == nil {
+		desk = defaultDesktop()
+		if desk == nil {
+			return errors.New("runner: 无法创建默认虚拟桌面")
+		}
+	}
+
 	dir, err := c.resolveDir()
 	if err != nil {
 		return err
 	}
-	env := mergeEnv(c.desk.Env(), c.Env)
+	env := mergeEnv(desk.Env(), c.Env)
 
 	runCtx := c.ctx
 	if runCtx == nil {
@@ -121,7 +137,7 @@ func (c *Cmd) Start() error {
 		runCtx, c.cancel = context.WithTimeout(runCtx, c.timeout)
 	}
 
-	sb, err := c.desk.NewSandbox(runCtx, desktop.RunSpec{
+	sb, err := desk.NewSandbox(runCtx, desktop.RunSpec{
 		Dir:     dir,
 		Env:     env,
 		Sandbox: c.sandboxOpts,
@@ -131,7 +147,7 @@ func (c *Cmd) Start() error {
 		return err
 	}
 
-	shell, shellArgs := c.desk.Shell()
+	shell, shellArgs := desk.Shell()
 	argv := append(append([]string(nil), shellArgs...), c.line)
 	proc, err := sb.Execute(shell, argv...)
 	if err != nil {

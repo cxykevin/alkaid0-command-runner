@@ -29,19 +29,24 @@ import (
 	"github.com/cxykevin/alkaid0-command-runner/desktop"
 )
 
-// 1) 先实例化虚拟桌面
+// 1) 桌面不是必须的：不指定时使用进程级默认本地桌面
+out, err := runner.Command("ls -la | wc -l").Output()
+if err != nil {
+	panic(err)
+}
+fmt.Printf("%s", out)
+
+// 2) 需要自定义工作区/环境时，再实例化桌面并绑定
 d, err := desktop.New(desktop.Options{Workspace: "/path/to/project"})
 if err != nil {
 	panic(err)
 }
 defer d.Close()
 
-// 2) 一条完整的 shell 字符串，桌面通过 WithDesktop 绑定
-out, err := runner.Command("ls -la | wc -l").WithDesktop(d).Output()
+out, err = runner.Command("git status").WithDesktop(d).Output()
 if err != nil {
 	panic(err)
 }
-fmt.Printf("%s", out)
 
 // 3) 工作目录、环境变量是命令参数；需要隔离时再传沙盒参数
 cmd := runner.Command("make test")
@@ -65,6 +70,7 @@ if err := cmd.Run(); err != nil {
 | `runner.Cmd` | `WithDesktop` + 字段 Dir / Env / Stdin / Stdout / Stderr | 单条命令 |
 | `desktop.SandboxOptions` | WritableDirs / TmpDir / RunAs / UserGroup | 单条命令，即用即走 |
 
+- **桌面是可选的**：不调用 `WithDesktop` 时使用进程级默认本地桌面（继承进程环境、系统临时目录、平台默认 shell）；需要自定义工作区/环境/SHELL 时才实例化桌面。
 - **桌面不绑定工作目录**：工作目录是命令参数 `Cmd.Dir`（空表示进程当前目录），因此同一个桌面可以在任意目录跑命令。
 - **沙盒不预创建**：`Cmd.Start` 时按本次 `RunSpec` 调用 `Desktop.NewSandbox` 新建，`Wait` 结束后直接丢弃；桌面本身不持有沙盒实例，可并发使用。
 - **只有一套沙盒实现**：不传 `WithSandbox` 时用 `sandbox.IsolationNone`（直接运行），传了用 `sandbox.IsolationOS`（文件系统访问策略生效）。
