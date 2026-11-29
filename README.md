@@ -9,7 +9,7 @@
 | 包 | 说明 |
 |---|---|
 | `runner`（仓库根） | 执行入口：`Command` / `CommandContext` 与 `Cmd`，命令是一条 shell 字符串 |
-| `desktop` | 虚拟桌面：工作目录、工作区、环境变量、shell；按需创建沙盒 |
+| `desktop` | 虚拟桌面：工作区、环境变量、shell；按需创建沙盒 |
 | `sandbox` | 沙盒：全局只读 + 定向放开的访问策略、Linux 挂载 / Windows DACL 隔离、运行用户切换、挂载表 |
 | `pty` | 伪终端封装（Linux / macOS / Windows 分别实现） |
 | `buffer` | 终端输出缓冲与 ANSI 序列解析（颜色、光标、截断） |
@@ -21,8 +21,6 @@
 ## 快速开始
 
 ```go
-package main
-
 import (
 	"fmt"
 	"time"
@@ -31,53 +29,55 @@ import (
 	"github.com/cxykevin/alkaid0-command-runner/desktop"
 )
 
-func main() {
-	// 先实例化虚拟桌面，再交给 Command
-	d, err := desktop.New(desktop.Options{WorkDir: "/path/to/project"})
-	if err != nil {
-		panic(err)
-	}
-	defer d.Close()
+// 1) 先实例化虚拟桌面
+d, err := desktop.New(desktop.Options{Workspace: "/path/to/project"})
+if err != nil {
+	panic(err)
+}
+defer d.Close()
 
-	// 一条完整的 shell 字符串，不做参数拆分
-	out, err := runner.Command(d, "ls -la | wc -l").Output()
-	if err != nil {
-		panic(err)
-	}
-	fmt.Printf("%s", out)
+// 2) 一条完整的 shell 字符串，桌面通过 WithDesktop 绑定
+out, err := runner.Command("ls -la | wc -l").WithDesktop(d).Output()
+if err != nil {
+	panic(err)
+}
+fmt.Printf("%s", out)
 
-	// 需要隔离时传入沙盒参数（不传 = IsolationNone，传了 = IsolationOS）
-	err = runner.Command(d, "make test").
-		WithSandbox(desktop.SandboxOptions{WritableDirs: []string{"/tmp/cache"}}).
-		Timeout(5 * time.Minute).
-		Run()
-	if err != nil {
-		panic(err)
-	}
+// 3) 工作目录、环境变量是命令参数；需要隔离时再传沙盒参数
+cmd := runner.Command("make test")
+cmd.Dir = "/path/to/project"
+cmd.Env = []string{"CI=1"}
+cmd.WithDesktop(d).
+	WithSandbox(desktop.SandboxOptions{WritableDirs: []string{"/tmp/cache"}}).
+	Timeout(5 * time.Minute)
+if err := cmd.Run(); err != nil {
+	panic(err)
 }
 ```
 
 ## 设计
 
-桌面参数与沙盒参数分开：
+三类参数分开：
 
 | 归属 | 参数 | 生命周期 |
 |---|---|---|
-| `desktop.Options` | WorkDir / Workspace / TmpDir / Env / Shell / ShellArgs | 桌面对象存活期间 |
-| `runner.Cmd` 字段 | Dir / Env / Stdin / Stdout / Stderr | 单条命令 |
+| `desktop.Options` | Workspace / TmpDir / Env / Shell / ShellArgs | 桌面对象存活期间 |
+| `runner.Cmd` | `WithDesktop` + 字段 Dir / Env / Stdin / Stdout / Stderr | 单条命令 |
 | `desktop.SandboxOptions` | WritableDirs / TmpDir / RunAs / UserGroup | 单条命令，即用即走 |
 
+- **桌面不绑定工作目录**：工作目录是命令参数 `Cmd.Dir`（空表示进程当前目录），因此同一个桌面可以在任意目录跑命令。
 - **沙盒不预创建**：`Cmd.Start` 时按本次 `RunSpec` 调用 `Desktop.NewSandbox` 新建，`Wait` 结束后直接丢弃；桌面本身不持有沙盒实例，可并发使用。
 - **只有一套沙盒实现**：不传 `WithSandbox` 时用 `sandbox.IsolationNone`（直接运行），传了用 `sandbox.IsolationOS`（文件系统访问策略生效）。
 - **超时属于命令**：`Cmd.Timeout(d)` / `CommandContext` 控制，不属于沙盒参数。
-- **虚拟桌面可替换**：`desktop.Desktop` 是接口；以后远程 / 容器桌面实现同一接口，`runner.Command` 调用方式不变。
+- **虚拟桌面可替换**：`desktop.Desktop` 是接口；以后远程 / 容器桌面实现同一接口，`runner.Command(...).WithDesktop(d)` 调用方式不变。
 
 ## API
 
 ```go
-func Command(d desktop.Desktop, line string) *Cmd
-func CommandContext(ctx context.Context, d desktop.Desktop, line string) *Cmd
+func Command(line string) *Cmd
+func CommandContext(ctx context.Context, line string) *Cmd
 
+func (c *Cmd) WithDesktop(d desktop.Desktop) *Cmd
 func (c *Cmd) WithSandbox(opts desktop.SandboxOptions) *Cmd
 func (c *Cmd) Timeout(d time.Duration) *Cmd
 func (c *Cmd) Run() error

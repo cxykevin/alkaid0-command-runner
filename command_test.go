@@ -17,12 +17,16 @@ import (
 
 func newDesktop(t *testing.T) *desktop.Local {
 	t.Helper()
-	d, err := desktop.New(desktop.Options{WorkDir: t.TempDir()})
+	d, err := desktop.New(desktop.Options{})
 	if err != nil {
 		t.Fatalf("desktop.New: %v", err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	return d
+}
+
+func command(d desktop.Desktop, line string) *runner.Cmd {
+	return runner.Command(line).WithDesktop(d)
 }
 
 func requireUnix(t *testing.T) {
@@ -36,7 +40,7 @@ func TestOutput(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	out, err := runner.Command(d, "printf hello").Output()
+	out, err := command(d, "printf hello").Output()
 	if err != nil {
 		t.Fatalf("Output: %v", err)
 	}
@@ -49,7 +53,7 @@ func TestShellPipeline(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	out, err := runner.Command(d, "printf 'a\nb\n' | wc -l").Output()
+	out, err := command(d, "printf 'a\nb\n' | wc -l").Output()
 	if err != nil {
 		t.Fatalf("Output: %v", err)
 	}
@@ -61,7 +65,7 @@ func TestShellPipeline(t *testing.T) {
 func TestExitError(t *testing.T) {
 	d := newDesktop(t)
 
-	err := runner.Command(d, "exit 3").Run()
+	err := command(d, "exit 3").Run()
 	var exitErr *runner.ExitError
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("期望 *runner.ExitError，got %v", err)
@@ -75,7 +79,7 @@ func TestOutputCapturesStderr(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	out, err := runner.Command(d, "echo boom 1>&2; exit 1").Output()
+	out, err := command(d, "echo boom 1>&2; exit 1").Output()
 	if len(out) != 0 {
 		t.Fatalf("stdout = %q, want empty", out)
 	}
@@ -92,7 +96,7 @@ func TestCombinedOutput(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	out, err := runner.Command(d, "echo out; echo err 1>&2").CombinedOutput()
+	out, err := command(d, "echo out; echo err 1>&2").CombinedOutput()
 	if err != nil {
 		t.Fatalf("CombinedOutput: %v", err)
 	}
@@ -106,7 +110,7 @@ func TestTimeout(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	err := runner.Command(d, "sleep 30").Timeout(200 * time.Millisecond).Run()
+	err := command(d, "sleep 30").Timeout(200 * time.Millisecond).Run()
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
@@ -117,7 +121,7 @@ func TestContextCancel(t *testing.T) {
 	d := newDesktop(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := runner.CommandContext(ctx, d, "sleep 30")
+	cmd := runner.CommandContext(ctx, "sleep 30").WithDesktop(d)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -132,13 +136,13 @@ func TestDir(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	sub := filepath.Join(d.Dir(), "sub")
+	sub := filepath.Join(t.TempDir(), "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	cmd := runner.Command(d, "pwd")
-	cmd.Dir = "sub"
+	cmd := command(d, "pwd")
+	cmd.Dir = sub
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("Output: %v", err)
@@ -152,10 +156,9 @@ func TestDir(t *testing.T) {
 
 func TestDirNotFound(t *testing.T) {
 	d := newDesktop(t)
-	cmd := runner.Command(d, "true")
-	cmd.Dir = "no-such-dir"
-	err := cmd.Run()
-	if err == nil {
+	cmd := command(d, "true")
+	cmd.Dir = filepath.Join(t.TempDir(), "no-such-dir")
+	if err := cmd.Run(); err == nil {
 		t.Fatal("期望目录不存在时报错")
 	}
 }
@@ -164,7 +167,7 @@ func TestEnv(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	cmd := runner.Command(d, `printf %s "$RUNNER_TEST_VAR"`)
+	cmd := command(d, `printf %s "$RUNNER_TEST_VAR"`)
 	cmd.Env = []string{"RUNNER_TEST_VAR=ok"}
 	out, err := cmd.Output()
 	if err != nil {
@@ -179,7 +182,7 @@ func TestStartWaitKill(t *testing.T) {
 	requireUnix(t)
 	d := newDesktop(t)
 
-	cmd := runner.Command(d, "sleep 30")
+	cmd := command(d, "sleep 30")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -194,12 +197,18 @@ func TestStartWaitKill(t *testing.T) {
 	}
 }
 
+func TestMissingDesktop(t *testing.T) {
+	if err := runner.Command("true").Run(); err == nil {
+		t.Fatal("未指定桌面时应报错")
+	}
+}
+
 func TestClosedDesktop(t *testing.T) {
 	d := newDesktop(t)
 	if err := d.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := runner.Command(d, "true").Run(); err == nil {
+	if err := command(d, "true").Run(); err == nil {
 		t.Fatal("桌面关闭后执行应失败")
 	}
 }
@@ -214,7 +223,7 @@ func TestSandboxEnablesIsolation(t *testing.T) {
 	target := filepath.Join(string(filepath.Separator), "alkaid0-command-runner-denied")
 	_ = os.Remove(target)
 
-	err := runner.Command(d, "echo x > "+target).
+	err := command(d, "echo x > "+target).
 		WithSandbox(desktop.SandboxOptions{}).
 		Run()
 	var exitErr *runner.ExitError

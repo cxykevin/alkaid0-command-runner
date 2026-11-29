@@ -11,19 +11,14 @@ import (
 )
 
 func TestNewDefaults(t *testing.T) {
-	dir := t.TempDir()
-	d, err := desktop.New(desktop.Options{WorkDir: dir})
+	d, err := desktop.New(desktop.Options{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	defer d.Close()
 
-	wantDir, _ := filepath.Abs(dir)
-	if d.Dir() != wantDir {
-		t.Fatalf("Dir = %q, want %q", d.Dir(), wantDir)
-	}
-	if d.Workspace() != wantDir {
-		t.Fatalf("Workspace = %q, want %q", d.Workspace(), wantDir)
+	if d.Workspace() != "" {
+		t.Fatalf("Workspace = %q, want 空（跟随命令目录）", d.Workspace())
 	}
 	if len(d.Env()) == 0 {
 		t.Fatal("Env 为空，期望继承进程环境")
@@ -42,10 +37,17 @@ func TestNewDefaults(t *testing.T) {
 	}
 }
 
-func TestNewMissingWorkDir(t *testing.T) {
-	_, err := desktop.New(desktop.Options{WorkDir: filepath.Join(t.TempDir(), "missing")})
-	if err == nil {
-		t.Fatal("工作目录不存在时应报错")
+func TestWorkspaceAbs(t *testing.T) {
+	dir := t.TempDir()
+	d, err := desktop.New(desktop.Options{Workspace: dir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer d.Close()
+
+	want, _ := filepath.Abs(dir)
+	if d.Workspace() != want {
+		t.Fatalf("Workspace = %q, want %q", d.Workspace(), want)
 	}
 }
 
@@ -61,7 +63,7 @@ func TestShellInference(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.shell, func(t *testing.T) {
-			d, err := desktop.New(desktop.Options{WorkDir: t.TempDir(), Shell: tt.shell})
+			d, err := desktop.New(desktop.Options{Shell: tt.shell})
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
@@ -75,7 +77,7 @@ func TestShellInference(t *testing.T) {
 }
 
 func TestCloseRejectsNewSandbox(t *testing.T) {
-	d, err := desktop.New(desktop.Options{WorkDir: t.TempDir()})
+	d, err := desktop.New(desktop.Options{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -94,9 +96,8 @@ func TestEnvAndTmpDirOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err := desktop.New(desktop.Options{
-		WorkDir: dir,
-		TmpDir:  tmp,
-		Env:     []string{"A=1"},
+		TmpDir: tmp,
+		Env:    []string{"A=1"},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -106,7 +107,7 @@ func TestEnvAndTmpDirOverride(t *testing.T) {
 	if got := d.Env(); len(got) != 1 || got[0] != "A=1" {
 		t.Fatalf("Env = %v, want [A=1]", got)
 	}
-	if _, err := d.NewSandbox(context.Background(), desktop.RunSpec{}); err != nil {
+	if _, err := d.NewSandbox(context.Background(), desktop.RunSpec{Dir: dir}); err != nil {
 		t.Fatalf("NewSandbox: %v", err)
 	}
 }

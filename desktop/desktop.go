@@ -1,8 +1,9 @@
 // Package desktop 提供命令运行所在的「虚拟桌面」。
 //
-// 桌面只描述「在哪里运行」：默认工作目录、工作区、环境变量与 shell；
-// 它不持有任何沙盒实例。每条命令执行时按需创建沙盒（见 SandboxOptions），
-// 命令结束后立即释放，因此同一个桌面可以被并发使用。
+// 桌面只描述「运行环境」：工作区、临时目录、环境变量与 shell；
+// 它不绑定工作目录，也不持有任何沙盒实例。工作目录属于单条命令
+// （runner.Cmd.Dir），沙盒在命令启动时按需创建、结束后立即释放，
+// 因此同一个桌面可以被并发使用。
 //
 // 当前只有本地实现（Local）；远程 / 容器桌面实现同一个 Desktop 接口即可替换，
 // 调用方代码不需要变化。
@@ -38,7 +39,7 @@ type SandboxOptions struct {
 
 // RunSpec 一次命令的运行位置与沙盒限制。
 type RunSpec struct {
-	// Dir 命令工作目录，已是绝对路径。
+	// Dir 命令工作目录；空表示进程当前目录。
 	Dir string
 	// Env 完整的环境变量（已合并桌面默认值）。
 	Env []string
@@ -48,9 +49,8 @@ type RunSpec struct {
 
 // Desktop 命令运行的虚拟桌面。
 type Desktop interface {
-	// Dir 返回默认工作目录。
-	Dir() string
 	// Workspace 返回工作区根目录（.alkaid0、git 仓库与挂载表的定位点）。
+	// 空表示跟随命令工作目录。
 	Workspace() string
 	// Shell 返回执行长字符串命令的 shell 与前置参数（例如 sh, ["-c"]）。
 	Shell() (string, []string)
@@ -64,9 +64,7 @@ type Desktop interface {
 
 // Options 本地桌面的参数。
 type Options struct {
-	// WorkDir 默认工作目录；空表示当前进程工作目录。
-	WorkDir string
-	// Workspace 工作区根目录；空表示与 WorkDir 相同。
+	// Workspace 工作区根目录；空表示跟随命令工作目录。
 	Workspace string
 	// TmpDir 临时目录；空表示系统临时目录。
 	TmpDir string
@@ -81,7 +79,6 @@ type Options struct {
 
 // Local 本地桌面：命令直接在本机执行（是否隔离由沙盒参数决定）。
 type Local struct {
-	workDir   string
 	workspace string
 	tmpDir    string
 	env       []string
@@ -94,31 +91,7 @@ type Local struct {
 
 // New 创建本地桌面。
 func New(opts Options) (*Local, error) {
-	workDir := strings.TrimSpace(opts.WorkDir)
-	if workDir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, fmt.Errorf("desktop: 获取当前工作目录失败: %w", err)
-		}
-		workDir = cwd
-	}
-	workDir, err := filepath.Abs(workDir)
-	if err != nil {
-		return nil, fmt.Errorf("desktop: 解析工作目录失败: %w", err)
-	}
-	info, err := os.Stat(workDir)
-	if err != nil {
-		return nil, fmt.Errorf("desktop: 工作目录不可用 %q: %w", workDir, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("desktop: 工作目录不是目录: %s", workDir)
-	}
-
-	workspace := strings.TrimSpace(opts.Workspace)
-	if workspace == "" {
-		workspace = workDir
-	}
-	workspace, err = filepath.Abs(workspace)
+	workspace, err := absOptional(opts.Workspace)
 	if err != nil {
 		return nil, fmt.Errorf("desktop: 解析工作区失败: %w", err)
 	}
@@ -139,13 +112,21 @@ func New(opts Options) (*Local, error) {
 	shell, shellArgs := resolveShell(opts.Shell, opts.ShellArgs)
 
 	return &Local{
-		workDir:   workDir,
 		workspace: workspace,
 		tmpDir:    tmpDir,
 		env:       append([]string(nil), env...),
 		shell:     shell,
 		shellArgs: shellArgs,
 	}, nil
+}
+
+// absOptional 把非空路径规范化为绝对路径；空路径原样返回。
+func absOptional(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", nil
+	}
+	return filepath.Abs(path)
 }
 
 // resolveShell 决定执行长字符串命令的 shell 与前置参数。
@@ -170,9 +151,6 @@ func resolveShell(name string, args []string) (string, []string) {
 		return name, []string{"-c"}
 	}
 }
-
-// Dir 返回默认工作目录。
-func (l *Local) Dir() string { return l.workDir }
 
 // Workspace 返回工作区根目录。
 func (l *Local) Workspace() string { return l.workspace }
@@ -211,10 +189,6 @@ func (l *Local) NewSandbox(ctx context.Context, spec RunSpec) (*sandbox.Sandbox,
 		return nil, err
 	}
 
-	workDir := spec.Dir
-	if workDir == "" {
-		workDir = l.workDir
-	}
 	tmpDir := l.tmpDir
 	env := spec.Env
 	if env == nil {
@@ -237,7 +211,7 @@ func (l *Local) NewSandbox(ctx context.Context, spec RunSpec) (*sandbox.Sandbox,
 	return sandbox.New(sandbox.Config{
 		WritableDirs:  writableDirs,
 		TmpDir:        tmpDir,
-		WorkDir:       workDir,
+		WorkDir:       spec.Dir,
 		Workspace:     l.workspace,
 		Env:           env,
 		Context:       ctx,

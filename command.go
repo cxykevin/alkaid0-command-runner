@@ -1,7 +1,7 @@
 // Package runner 在虚拟桌面上执行 shell 命令。
 //
-// 用法与 os/exec 一致：先用 desktop.New 实例化一个虚拟桌面，再把它交给
-// Command 构造命令。命令是一条完整的 shell 字符串，由桌面的 shell
+// 用法与 os/exec 一致：Command 先用一条完整的 shell 字符串构造命令，
+// 再通过 WithDesktop 指定虚拟桌面。命令由桌面的 shell
 // （Unix 默认 sh -c，Windows 默认 cmd /C）解释，不做参数拆分。
 //
 // 每条命令在启动时按需创建沙盒，命令结束后即丢弃：
@@ -34,7 +34,7 @@ type Cmd struct {
 	Stdout io.Writer
 	// Stderr 标准错误；nil 表示丢弃（Output 会在 ExitError 里带回）。
 	Stderr io.Writer
-	// Dir 命令工作目录；空表示桌面默认目录，相对路径按桌面目录解析。
+	// Dir 命令工作目录；空表示进程当前目录，相对路径按进程当前目录解析。
 	Dir string
 	// Env 追加或覆盖的环境变量（KEY=VALUE），桌面基础环境在前。
 	Env []string
@@ -53,17 +53,25 @@ type Cmd struct {
 	finished bool
 }
 
-// Command 在桌面 d 上创建一条待执行命令。
-func Command(d desktop.Desktop, line string) *Cmd {
-	return &Cmd{desk: d, line: line, ctx: context.Background()}
+// Command 创建一条待执行命令。
+//
+// 执行前必须通过 WithDesktop 指定虚拟桌面。
+func Command(line string) *Cmd {
+	return &Cmd{line: line, ctx: context.Background()}
 }
 
 // CommandContext 与 Command 相同，但执行受 ctx 控制。
-func CommandContext(ctx context.Context, d desktop.Desktop, line string) *Cmd {
+func CommandContext(ctx context.Context, line string) *Cmd {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &Cmd{desk: d, line: line, ctx: ctx}
+	return &Cmd{line: line, ctx: ctx}
+}
+
+// WithDesktop 指定命令运行的虚拟桌面。
+func (c *Cmd) WithDesktop(d desktop.Desktop) *Cmd {
+	c.desk = d
+	return c
 }
 
 // WithSandbox 指定本命令的沙盒参数。
@@ -265,18 +273,16 @@ func (c *Cmd) PID() int {
 	return c.proc.PID()
 }
 
-// resolveDir 解析命令实际工作目录。
+// resolveDir 解析命令实际工作目录；空目录交给沙盒回退到进程当前目录。
 func (c *Cmd) resolveDir() (string, error) {
-	base := c.desk.Dir()
-	dir := c.Dir
+	dir := strings.TrimSpace(c.Dir)
 	if dir == "" {
-		return base, nil
+		return "", nil
 	}
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(base, dir)
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("runner: 解析工作目录失败 %q: %w", c.Dir, err)
 	}
-	dir = filepath.Clean(dir)
-
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", fmt.Errorf("runner: 工作目录不可用 %q: %w", dir, err)
