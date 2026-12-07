@@ -63,6 +63,9 @@ const (
 	// alkaid0TempAlias 与 utils.Alkaid0ScratchDirs 的复数别名对应（不自动创建）。
 	alkaid0TempAlias = "temps"
 	alkaid0Images    = "images"
+	// alkaid0WorkflowCache 是 dynworkflow 的缓存目录（<工作区>/.alkaid0/workflow）：
+	// 工作流在沙盒里运行，缓存库与 sqlite 的 -wal/-shm 都需要可写。
+	alkaid0WorkflowCache = "workflow"
 	// alkaid0VenvName 与 terminal/pythonenv 的 venv 目录名一致。
 	alkaid0VenvName = "venv"
 	// skillsSourceDirClaude / skillsSourceDirAgents 工作区里技能定义所在的目录名
@@ -261,18 +264,23 @@ func buildPolicy(in policyInput) *Policy {
 }
 
 // addWorkspaceAlkaid0 把工作区 .alkaid0 及其固定子目录登记成策略。
-// 目录不存在时按需求"提前建上"（skills/temp/images）。
+// 目录不存在时按需求"提前建上"（skills/temp/images/workflow）。
 //
 // skills 是 skill scope 的软链接目录：链接由服务进程创建/删除，沙盒内只需读取
 // 技能内容，因此固定为只读。技能源目录（.claude/skills、.agents/skills 等）
 // 不在此列，它们跟随工作区保持可写。
+//
+// workflow 是 dynworkflow 的缓存目录（<工作区>/.alkaid0/workflow/workflow.db）：
+// 工作流本身在沙盒里运行，缓存库与它的 -wal/-shm 都需要可写；沙盒规则以目录
+// 为单位，所以缓存单独放在这个子目录里，.alkaid0 的其余内容仍然不可读写。
 func (p *Policy) addWorkspaceAlkaid0(alk, user, group string) {
 	p.add(alk, AccessListOnly)
 
 	skills := filepath.Join(alk, alkaid0Skills)
 	temp := filepath.Join(alk, alkaid0Temp)
 	images := filepath.Join(alk, alkaid0Images)
-	for _, dir := range []string{skills, temp, images} {
+	workflowCache := filepath.Join(alk, alkaid0WorkflowCache)
+	for _, dir := range []string{skills, temp, images, workflowCache} {
 		if err := MkdirAllOwned(dir, 0o755, user, group); err != nil {
 			logger.Warn("create workspace dir %s failed: %v", dir, err)
 		}
@@ -286,6 +294,7 @@ func (p *Policy) addWorkspaceAlkaid0(alk, user, group string) {
 		p.add(alias, AccessReadWrite)
 	}
 	p.add(images, AccessReadOnly)
+	p.add(workflowCache, AccessReadWrite)
 }
 
 // addGitRepo 登记 dir 下 git 仓库的可写目录。

@@ -135,7 +135,7 @@ func TestInitializeUpgradesOutdatedDynworkflow(t *testing.T) {
 		}
 		installs = append(installs, append([]string{name}, args...))
 		// 模拟 pip 升级成功：升级后的版本探测返回满足最低要求的版本。
-		versions["dynworkflow"] = "0.1.4"
+		versions["dynworkflow"] = "0.1.5"
 		return nil
 	}
 	t.Cleanup(func() { commandRunner = oldRunner })
@@ -184,7 +184,7 @@ func TestInitializeSkipsUpToDatePackages(t *testing.T) {
 	root := t.TempDir()
 	python := writeStubPython(t, root)
 	stubPythonVersion(t, "Python 3.12.0\n")
-	stubPackageVersions(t, map[string]string{"ipython": "9.0.0", "openai": "2.0.0", "dynworkflow": "0.1.4"})
+	stubPackageVersions(t, map[string]string{"ipython": "9.0.0", "openai": "2.0.0", "dynworkflow": "0.1.5"})
 	calls := stubCommandRunner(t)
 
 	if err := Initialize(context.Background(), Config{Path: python}, filepath.Join(root, "config.json")); err != nil {
@@ -268,7 +268,7 @@ func TestInitializeRemovesVenvWithoutMarker(t *testing.T) {
 
 	python := writeStubPython(t, root)
 	stubPythonVersion(t, "Python 3.12.0\n")
-	stubPackageVersions(t, map[string]string{"ipython": "9.0.0", "openai": "2.0.0", "dynworkflow": "0.1.4"})
+	stubPackageVersions(t, map[string]string{"ipython": "9.0.0", "openai": "2.0.0", "dynworkflow": "0.1.5"})
 
 	var removedVenv bool
 	oldRunner := commandRunner

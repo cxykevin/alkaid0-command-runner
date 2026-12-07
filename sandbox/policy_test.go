@@ -141,6 +141,10 @@ func TestBuildPolicyRules(t *testing.T) {
 		{filepath.Join(ws, ".alkaid0", "temp"), AccessReadWrite},
 		{filepath.Join(ws, ".alkaid0", "images"), AccessReadOnly},
 		{filepath.Join(ws, ".alkaid0", "images", "x.png"), AccessReadOnly},
+		// dynworkflow 缓存目录：整个目录可写（sqlite 还要建 -wal/-shm）
+		{filepath.Join(ws, ".alkaid0", "workflow"), AccessReadWrite},
+		{filepath.Join(ws, ".alkaid0", "workflow", "workflow.db"), AccessReadWrite},
+		{filepath.Join(ws, ".alkaid0", "workflow", "workflow.db-wal"), AccessReadWrite},
 		// 配置目录与日志目录：不可读写；venv 例外
 		{cfg, AccessDeny},
 		{filepath.Join(cfg, "config.json"), AccessDeny},
@@ -155,18 +159,18 @@ func TestBuildPolicyRules(t *testing.T) {
 		}
 	}
 
-	// 策略里必须"提前建上" skills/temp/images
-	for _, name := range []string{"skills", "temp", "images"} {
+	// 策略里必须"提前建上" skills/temp/images/workflow
+	for _, name := range []string{"skills", "temp", "images", "workflow"} {
 		dir := filepath.Join(ws, ".alkaid0", name)
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			t.Errorf("工作区 .alkaid0/%s 应该被自动创建: %v", name, err)
 		}
 	}
 
-	// AllowedChildren 必须只包含 skills/temp/images（Windows 用它跳过封禁）
+	// AllowedChildren 必须只包含 skills/temp/images/workflow（Windows 用它跳过封禁）
 	allow := p.AllowedChildren()[canonicalPath(filepath.Join(ws, ".alkaid0"))]
-	if len(allow) != 3 {
-		t.Fatalf("AllowedChildren = %v, want 3 个子路径", allow)
+	if len(allow) != 4 {
+		t.Fatalf("AllowedChildren = %v, want 4 个子路径", allow)
 	}
 }
 
