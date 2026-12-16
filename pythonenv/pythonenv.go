@@ -61,9 +61,11 @@ const minimumPythonMinor = 12
 // minimumDynworkflowVersion dynworkflow 的最低可用版本：workflow 节点终值
 // （`node_result`，read @temp/run/<n> 视图里的 `Result:`）自 0.1.3 起才上报；
 // 0.1.4 起 Result 可与下游调度同时返回，并修正了 Result 取值；0.1.5 起工作流
-// 缓存改到 <工作区>/.alkaid0/workflow/（沙盒可以只放开这一个目录）。低于该
-// 版本的已有 venv 必须升级，否则工作流跑完也读不到任何 Result。
-const minimumDynworkflowVersion = "0.1.5"
+// 缓存改到 <工作区>/.alkaid0/workflow/（沙盒可以只放开这一个目录）；0.1.6 起
+// `yield Agent(...)` 返回带 `send()` 的 AgentReply（经 session/resume 续接同一
+// 会话），并会把拒绝/取消的 error_msg 带进异常。低于该版本的已有 venv 必须
+// 升级，否则工作流跑完也读不到任何 Result、无法续接会话。
+const minimumDynworkflowVersion = "0.1.6"
 
 // requiredPackages 初始化时必须存在的包；minVersion 非空时低于该版本会升级
 // （此前的实现只在包缺失时安装，已有旧版的 venv 永远不会更新）。
